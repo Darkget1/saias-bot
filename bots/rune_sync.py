@@ -1,4 +1,4 @@
-"""관리자 요청 시 지정된 Google Sheets CSV를 SQLite에 반영한다."""
+"""채팅 명령으로 지정된 Google Sheets CSV를 SQLite에 반영한다."""
 import csv
 import io
 import json
@@ -148,7 +148,7 @@ def handle_rune_sync(chat, get_db_conn, db_lock, is_admin):
     cmd = (str(raw).strip().lower().split() or [""])[0]
     if cmd not in COMMANDS:
         return False
-    if not is_admin(chat.sender.id):
+    if cmd != "/룬db업데이트" and not is_admin(chat.sender.id):
         chat.reply("관리자만 사용할 수 있습니다.")
         return True
     if not SYNC_LOCK.acquire(blocking=False):

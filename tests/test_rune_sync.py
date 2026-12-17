@@ -51,10 +51,25 @@ class RuneSyncTests(unittest.TestCase):
         return chat.reply.call_args.args[0]
 
     def test_permissions_and_lock(self):
-        self.assertIn("관리자", self.command("업데이트", False))
+        for action in ("비교", "상태", "복구", "로그"):
+            with self.subTest(action=action):
+                self.assertIn("관리자", self.command(action, False))
         with sync.SYNC_LOCK:
-            self.assertIn("진행 중", self.command("업데이트"))
+            self.assertIn("진행 중", self.command("업데이트", False))
         self.fetch.assert_not_called()
+
+    def test_regular_user_can_apply_only_ready_sheet(self):
+        self.tabs["무기"][1][3] = "일반 유저 반영 테스트"
+        self.tabs["설정"][3][1] = "DRAFT"
+        self.assertIn("DRAFT", self.command("업데이트", False))
+        self.assertEqual(sync.current(self.db.cursor()), self.old)
+        self.tabs["설정"][3][1] = "READY"
+        self.assertIn("업데이트 완료", self.command("업데이트", False))
+        self.assertIn("일반 유저 반영 테스트", rune_info.search_rune_info(
+            self.db.cursor(), self.tabs["무기"][1][2]))
+        self.assertIn("123", self.command("로그"))
+        self.assertIn("관리자", self.command("복구", False))
+        self.assertIn("복구 완료", self.command("복구"))
 
     def test_lifecycle(self):
         self.assertIn("룬 변경 없음", self.command("비교"))

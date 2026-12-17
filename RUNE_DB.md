@@ -1,6 +1,8 @@
 # 룬 DB 관리
 
-[룬 관리 시트](https://docs.google.com/spreadsheets/d/1rX5lNwbwDwykmcpbSTED8XnsjYBtRuA1e-bWSMmGFmE/edit)의 설정, 무기, 방어구, 엠블럼 탭을 사용합니다. 봇은 관리자 명령을 받았을 때만 CSV를 읽습니다. 시트 주소와 탭 ID는 `bots/rune_sync.py`에 있습니다. 탭을 삭제하고 다시 만들면 ID도 확인하세요.
+[룬 관리 시트](https://docs.google.com/spreadsheets/d/1rX5lNwbwDwykmcpbSTED8XnsjYBtRuA1e-bWSMmGFmE/edit)의 설정, 무기, 방어구, 엠블럼 탭을 사용합니다. 봇은 /룬db비교 또는 /룬db업데이트 명령을 받았을 때만 CSV를 읽습니다. 시트 주소와 탭 ID는 `bots/rune_sync.py`에 있습니다. 탭을 삭제하고 다시 만들면 ID도 확인하세요.
+
+일반 유저도 /룬db업데이트로 READY 상태의 시트를 반영할 수 있습니다. /룬db비교, /룬db상태, /룬db복구, /룬db로그는 관리자 전용입니다. 복구 후 재반영을 막으려면 먼저 시트를 DRAFT로 바꾸세요.
 
 ## 최초 연결
 
