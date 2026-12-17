@@ -1,4 +1,5 @@
 from __future__ import annotations
+from contextlib import closing
 import threading
 import time
 import random
@@ -434,13 +435,12 @@ def _load_rune_quiz_words():
     """
     룬 이름을 초성 퀴즈 단어로 끌어옵니다.
 
-    직접 적어두지 않고 rune_info_data.json 을 읽는 이유는,
-    룬이 추가되면 퀴즈 문제도 손대지 않고 같이 늘어나게 하기 위해서입니다.
+    다음 출제부터 최신 DB를 사용합니다.
     공백 없는 2~5글자만 씁니다. '불꽃으로 새긴 문장' 같은 긴 이름은 퀴즈에 맞지 않습니다.
     """
     try:
-        from bots.rune_info import _load_rune_source
-        names = {str(r.get("name", "")).strip() for r in _load_rune_source()}
+        with DB_LOCK, closing(get_db_conn()) as conn:
+            names = {row[0] for row in conn.execute("SELECT name FROM rune_entries")}
     except Exception as e:
         print(f"[자음퀴즈] 룬 단어를 불러오지 못했습니다: {e}")
         return []
@@ -450,11 +450,6 @@ def _load_rune_quiz_words():
         if 2 <= len(name) <= 5
         and all(CHOSUNG_HANGUL_START <= ord(ch) <= CHOSUNG_HANGUL_END for ch in name)
     )
-
-
-_RUNE_QUIZ_WORDS = _load_rune_quiz_words()
-if _RUNE_QUIZ_WORDS:
-    CHOSUNG_WORDS["룬"] = _RUNE_QUIZ_WORDS
 
 
 def _to_chosung(word: str) -> str:
@@ -478,7 +473,7 @@ def _chosung_pick_word(asked: list):
     """아직 안 나온 단어 중에서 하나 고릅니다. 다 소진되면 None."""
     pool = [
         (category, word)
-        for category, words in CHOSUNG_WORDS.items()
+        for category, words in {**CHOSUNG_WORDS, "룬": _load_rune_quiz_words()}.items()
         for word in words
         if word not in asked
     ]

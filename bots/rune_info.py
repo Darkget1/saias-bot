@@ -99,6 +99,8 @@ def create_rune_tables(cur):
 
 
 def seed_rune_data(cur):
+    if cur.execute("SELECT 1 FROM rune_meta WHERE key='active_release'").fetchone():
+        return
     runes = _load_rune_source()
     fingerprint = _source_fingerprint(runes)
     cur.execute("SELECT value FROM rune_meta WHERE key = 'seed_fingerprint'")
@@ -108,6 +110,14 @@ def seed_rune_data(cur):
     if row and row["value"] == fingerprint and count_row and count_row["count"] == len(runes):
         return
 
+    replace_rune_data(cur, runes)
+    cur.execute(
+        "INSERT OR REPLACE INTO rune_meta (key, value) VALUES ('seed_fingerprint', ?)",
+        (fingerprint,),
+    )
+
+
+def replace_rune_data(cur, runes):
     cur.execute("DELETE FROM rune_entries")
     for rune in runes:
         grade = str(rune.get("grade", "")).strip()
@@ -125,11 +135,6 @@ def seed_rune_data(cur):
             """,
             (grade, category, tag, name, effect, source_row, search_text),
         )
-
-    cur.execute(
-        "INSERT OR REPLACE INTO rune_meta (key, value) VALUES ('seed_fingerprint', ?)",
-        (fingerprint,),
-    )
 
 
 def _target_fields_for_token(token):

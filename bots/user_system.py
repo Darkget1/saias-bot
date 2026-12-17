@@ -16,6 +16,7 @@ from bots.barter_info import (
     handle_barter_commands,
     seed_barter_data,
 )
+from bots.rune_sync import handle_rune_sync
 from bots.rune_info import (
     create_rune_tables,
     handle_rune_commands,
@@ -1101,6 +1102,9 @@ def handle_user_commands(chat: ChatContext):
         user = _get_or_create_user(chat)
 
         if handle_barter_commands(chat, get_db_conn, DB_LOCK):
+            return True
+
+        if handle_rune_sync(chat, get_db_conn, DB_LOCK, is_admin):
             return True
 
         if handle_rune_commands(chat, get_db_conn, DB_LOCK):
