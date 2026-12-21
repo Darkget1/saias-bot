@@ -317,7 +317,7 @@ def search_rune_info(cur, query, max_results=RUNE_DEFAULT_MAX_RESULTS):
     lines = [f"룬 정보 검색: {query}", f"검색 결과: {len(rows)}건"]
     if full_output and len(rows) > 1:
         lines.append("전체 결과를 출력합니다.")
-    elif len(rows) > max_results:
+    elif not full_output and len(rows) > max_results:
         lines.append(f"상위 {max_results}건만 출력합니다. 이름/분류/태그를 더 붙이면 좁혀집니다.")
     lines.append("────────")
     for row in visible:

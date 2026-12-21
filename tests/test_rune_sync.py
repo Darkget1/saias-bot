@@ -115,6 +115,12 @@ class RuneSyncTests(unittest.TestCase):
         result = rune_info.search_rune_info(cur, "장신구 연속베기 신규")
         self.assertIn("[신규] 맹위", result)
         self.assertNotIn("[원형]", result)
+        chat = Mock()
+        chat.message.command = "/룬전체"
+        chat.message.param = "악세 전사 신규"
+        self.assertTrue(rune_info.handle_rune_commands(chat, self.connect, self.lock))
+        self.assertIn("검색 결과: 1건", chat.reply.call_args.args[0])
+        self.assertIn("[신규] 맹위", chat.reply.call_args.args[0])
         self.assertIn("복구 완료", self.command("복구"))
         self.assertEqual(sync.current(cur), self.old)
 
