@@ -1,0 +1,21 @@
+# Local configuration, database and exports
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+id_ed25519*
+google_credentials*.json
+credentials*.json
+users_export*.csv
+*.log
+# Development environment
+.idea/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
