@@ -25,6 +25,12 @@ class RuneSyncTests(unittest.TestCase):
         self.tabs["설정"] = [[], ["시즌", "시즌 5"], ["버전", "1.1"], ["배포 상태", "READY"]]
         for r in self.old["runes"]:
             self.tabs[r["category"]].append([r["grade"], r["tag"], r["name"], r["effect"], "TRUE"])
+        self.tabs["장신구"] = [
+            sync.ACCESSORY_HEADER.copy(),
+            ["전사", "신규", "맹위", "연속 베기", "연속 베기 강화", "전설 ★10", "1307", "300", "TRUE"],
+            ["전사", "원형", "맹위", "연속 베기", "연속 베기 강화", "전설 ★10", "1559", "390", "TRUE"],
+            ["대검전사", "신규", "대지 파괴자", "가르기", "가르기 강화", "전설 ★10", "1307", "300", "TRUE"],
+        ]
         mock = patch.object(sync, "urlopen", side_effect=self.response)
         self.fetch = mock.start()
         self.addCleanup(mock.stop)
@@ -72,6 +78,8 @@ class RuneSyncTests(unittest.TestCase):
         self.assertIn("복구 완료", self.command("복구"))
 
     def test_lifecycle(self):
+        self.assertIn("업데이트 완료", self.command("업데이트"))
+        self.old = sync.current(self.db.cursor())
         self.assertIn("룬 변경 없음", self.command("비교"))
         removed = self.tabs["무기"][1]
         removed[-1] = "FALSE"
@@ -94,6 +102,33 @@ class RuneSyncTests(unittest.TestCase):
         self.assertIn("복구 완료", self.command("복구"))
         self.assertEqual(sync.current(self.db.cursor()), self.old)
         self.assertIn("없습니다", self.command("복구"))
+
+    def test_accessory_search_and_rollback(self):
+        self.assertIn("업데이트 완료", self.command("업데이트"))
+        self.assertIn("장신구 3개", self.command("상태"))
+        cur = self.db.cursor()
+        result = rune_info.search_rune_info(cur, "악세 전사")
+        self.assertIn("검색 결과: 2건", result)
+        self.assertIn("[원형] 맹위", result)
+        self.assertIn("마도 저항 +390", result)
+        self.assertNotIn("대검전사", result)
+        result = rune_info.search_rune_info(cur, "장신구 연속베기 신규")
+        self.assertIn("[신규] 맹위", result)
+        self.assertNotIn("[원형]", result)
+        self.assertIn("복구 완료", self.command("복구"))
+        self.assertEqual(sync.current(cur), self.old)
+
+    def test_invalid_accessory_blocks_update(self):
+        row = self.tabs["장신구"][1]
+        for col, invalid in enumerate(["오타", "기타", "", "#REF!", "", "전설", "-1", "1.5", ""]):
+            original = row[col]
+            row[col] = invalid
+            self.assertIn("[장신구] 2행", self.command("업데이트"))
+            row[col] = original
+        self.assertEqual(sync.current(self.db.cursor()), self.old)
+        row[-1] = "FALSE"
+        self.assertIn("업데이트 완료", self.command("업데이트"))
+        self.assertIn("장신구 2개", self.command("상태"))
 
     def test_errors_leave_db_intact(self):
         self.fetch.side_effect = TimeoutError()

@@ -14,13 +14,20 @@ RUNE_FULL_KEYWORDS = {"전체", "전부", "풀", "풀출력", "all", "full"}
 RUNE_DEFAULT_MAX_RESULTS = 10
 RUNE_REPLY_CHUNK_LIMIT = 3000
 RUNE_SEARCH_ALIASES = {
+    "악세": ["장신구"],
+    "악세사리": ["장신구"],
+    "액세서리": ["장신구"],
     "공증": ["공격력"],
     "치피": ["치명타 피해"],
     "주피": ["적에게 주는 피해"],
     "직피": ["의 피해를 주", "피해를 주고", "피해를 주는", "피해를 준다"],
 }
 RUNE_GRADE_ORDER = {"신화": 1, "전설": 2, "영웅": 3, "희귀": 4, "고급": 5, "일반": 6}
-RUNE_CATEGORY_ORDER = {"무기": 1, "방어구": 2, "엠블럼": 3}
+RUNE_CATEGORY_ORDER = {"무기": 1, "방어구": 2, "엠블럼": 3, "장신구": 4}
+ACCESSORY_JOBS = frozenset(
+    "검술사 격투가 궁수 기사 대검전사 댄서 도적 듀얼블레이드 마법사 빙결술사 사제 "
+    "석궁사수 수도사 악사 암흑술사 음유시인 장궁병 전격술사 전사 화염술사 힐러".split()
+)
 RUNE_FILTER_VALUES = {
     "grade": set(RUNE_GRADE_ORDER.keys()),
     "category": set(RUNE_CATEGORY_ORDER.keys()),
@@ -206,6 +213,10 @@ def _score_field(field_name, value, term):
 
 
 def _score_group(row, group):
+    if row["category"] == "장신구":
+        # 전사는 대검전사와 구분하고, 스킬 설명에 등장하는 다른 직업도 제외한다.
+        if group["raw"] in ACCESSORY_JOBS:
+            return 90 if row["tag"] == group["raw"] else 0
     best_score = 0
     fields = {
         "name": row["name"],
@@ -264,6 +275,7 @@ def _format_rune_help(cur):
             "사용법: /룬 [이름/등급/분류/태그/효과]",
             "전체 출력: /룬전체 [검색어] 또는 /룬 [검색어] 전체",
             "예: /룬 죽음, /룬 공증, /룬 치피 방어구 용, /룬전체 치피",
+            "장신구: /룬전체 악세 전사, /룬 장신구 검술사 신규, /룬 악세 원형 패기",
             "줄임말: 공증=공격력, 치피=치명타 피해, 주피=적에게 주는 피해, 직피=n의 피해를 주는 효과",
             f"등록 데이터: {counts}",
         ]
