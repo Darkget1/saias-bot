@@ -33,6 +33,7 @@ from bots.abyss_hole_alert import (
     start_abyss_hole_tracker,
 )
 from bots.deep_hole_alert import (
+    DEEP_HOLE_TRACKER_ENABLED,
     DEEP_HOLE_CHECK_INTERVAL_SECONDS,
     DEEP_HOLE_TARGET_AREA,
     DEEP_HOLE_TARGET_SERVER,
@@ -1144,6 +1145,10 @@ def handle_user_commands(chat: ChatContext):
             if not is_admin(chat.sender.id):
                 return False
 
+            if not DEEP_HOLE_TRACKER_ENABLED:
+                chat.reply("심구 자동 알림이 중지되어 있습니다. /심층체크로 현재 상태를 확인할 수 있습니다.")
+                return True
+
             room_ids = get_deep_hole_room_ids(get_db_conn, DB_LOCK)
             if not room_ids:
                 chat.reply(
@@ -1235,6 +1240,9 @@ def handle_user_commands(chat: ChatContext):
             return True
 
         if cmd == "/알림선택":
+            if not DEEP_HOLE_TRACKER_ENABLED:
+                chat.reply("심구 자동 알림이 중지되어 있어 기존 알림방 설정을 유지합니다.")
+                return True
             room_id = str(chat.room.id)
             select_deep_hole_room(room_id, chat.sender.id, get_db_conn, DB_LOCK, KST)
             chat.reply(

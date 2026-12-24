@@ -10,6 +10,14 @@ class StopTracker(BaseException):
 
 
 class DeepHoleAlertTests(unittest.TestCase):
+    def test_disabled_tracker_starts_no_thread(self):
+        with patch.object(alert, "DEEP_HOLE_TRACKER_ENABLED", False), \
+             patch.object(alert, "_TRACKER_STARTED", False), \
+             patch.object(alert.threading, "Thread") as thread:
+            alert.start_deep_hole_tracker(None, None, None, None, timezone.utc)
+            thread.assert_not_called()
+            self.assertFalse(alert._TRACKER_STARTED)
+
     def test_waits_do_not_skip_spawn_or_expiry(self):
         self.assertEqual(alert._next_wait_seconds(1770), 30)
         self.assertEqual(alert._next_wait_seconds(1796, 4, True), 5)
