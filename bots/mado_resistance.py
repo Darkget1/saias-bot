@@ -80,7 +80,8 @@ def _market_search_groups():
                 groups[f"{tier.name}의"].add(tier.item)
                 materials.update(name for name, _ in tier.ingredients)
     for name in sorted(materials):
-        keyword = next((term for term in ("영혼석", "마력석", "괴", "목재", "가죽", "옷감", "실크") if term in name), name)
+        # 가죽·목재 등의 짧은 검색어는 완제품이나 데코까지 포함한다.
+        keyword = next((term for term in ("영혼석", "마력석") if name.endswith(term)), name)
         groups.setdefault(keyword, set()).add(name)
     return groups
 

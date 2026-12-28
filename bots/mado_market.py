@@ -93,7 +93,7 @@ def fetch_search_prices(api_key, keyword, item_names):
         if len(rows) < page["limit"]:
             return prices
         offset += len(rows)
-    raise MarketError("모비라이프 OpenAPI 검색 결과가 조회 범위를 초과했습니다.")
+    raise MarketError(f"모비라이프 OpenAPI 검색 결과가 조회 범위를 초과했습니다 ({keyword}).")
 
 
 def refresh_if_due(api_key, search_groups, get_db_conn, db_lock, now):
