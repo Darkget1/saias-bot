@@ -77,7 +77,7 @@ journalctl -u iris2.service --since "5 minutes ago" --no-pager | grep -E 'Traceb
 
 운영 DB는 작업 폴더 루트의 `iris.db`다. `bots/iris.db`와 구분한다. `.env`, DB와 백업, venv, res, 사용자 내보내기 파일은 서버에 보존한다. 이전 코드로 되돌릴 때에는 호환성과 DB 변경 여부를 먼저 확인하고 검증한 revert 커밋을 배포한다.
 
-## 반지 거래소 API 키 등록
+## 마도 저항 거래소 API 키 등록
 
 [모비라이프 OpenAPI](https://mabimobi.life/openapi)에서 키를 발급한 뒤 PC2의 `/home/pc2/bot/saias-bot2/.env`에 `MOBILIFE_API_KEY=발급받은키`를 한 줄로 저장한다. `ssh -t pc2 'nano /home/pc2/bot/saias-bot2/.env'`로 열 수 있다. 키를 바꾼 뒤 봇 서비스를 재시작해야 읽어 온다.
 

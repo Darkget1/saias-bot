@@ -10,9 +10,12 @@ from unittest.mock import Mock, patch
 from bots.mado_market import KST, MarketError, create_mado_market_table, fetch_search_prices, load_snapshot, refresh_if_due
 from bots.mado_resistance import (
     ARMOR_COMMAND,
+    ARMOR_MATERIALS,
     COST_UNIT,
     EQUIPMENT,
     MARKET_SEARCH_GROUPS,
+    NECKLACE_COMMAND,
+    NECKLACE_TIERS,
     RING_COMMAND,
     TIERS,
     WEAPON_COMMAND,
@@ -32,16 +35,24 @@ class RingRouteTests(unittest.TestCase):
         self.assertEqual([(step.option.tier.name, step.resistance) for step in route], [("혹한", 550), ("서리", 1100)])
         self.assertEqual(sum(step.option.cost for step in route) // COST_UNIT, 4800)
 
-    def test_all_weapon_jobs_and_armor_slots_have_four_compatible_tiers(self):
+    def test_equipment_catalog_has_four_compatible_tiers_for_each_slot(self):
         self.assertEqual(len(EQUIPMENT["무기"]), 21)
         for category, slots in EQUIPMENT.items():
-            if category != "무기":
+            if category in ARMOR_MATERIALS:
                 self.assertEqual(set(slots), {"투구", "상의", "하의", "장갑", "신발"})
             multiplier = 2 if category == "무기" else 1
             for variants in slots.values():
                 self.assertEqual([tier.name for tier in variants], [tier.name for tier in TIERS])
                 self.assertEqual([tier.cap for tier in variants], [tier.cap * multiplier for tier in TIERS])
                 self.assertTrue(all(tier.item in MARKET_SEARCH_GROUPS[f"{tier.name}의"] for tier in variants))
+
+    def test_necklace_craft_uses_both_missing_mana_stones_at_300_each(self):
+        tier = NECKLACE_TIERS[-1]
+        stones = {"망집의 마력석", "복종의 마력석"}
+        prices = {name: 10 for name, _ in tier.ingredients if name not in stones}
+        option, = cheapest_options(prices, tiers=(tier,))
+        self.assertEqual(option.cost, 4890 * COST_UNIT)
+        self.assertEqual(set(dict(tier.ingredients)) & stones, stones)
 
     def test_has_floor_and_cap_and_never_charges_for_met_goal(self):
         self.assertEqual(TIERS[3].appraise(542), 550)
@@ -115,6 +126,7 @@ class MarketTests(unittest.TestCase):
         chat = Mock()
         for command, param, title, route in (
             (RING_COMMAND, "542 550", "반지", "서리 1회 구매 → 550"),
+            (NECKLACE_COMMAND, "542 550", "목걸이", "서리 1회 구매 → 550"),
             (WEAPON_COMMAND, "전사 1090 1100", "전사 무기", "서리 1회 구매 → 1100"),
             (ARMOR_COMMAND, "중갑 투구 542 550", "중갑 투구", "서리 1회 구매 → 550"),
         ):

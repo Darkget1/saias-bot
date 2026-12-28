@@ -11,9 +11,11 @@ from bots.mado_market import KST, load_snapshot
 
 
 RING_COMMAND = "/마도저항반지"
+NECKLACE_COMMAND = "/마도저항목걸이"
 WEAPON_COMMAND = "/마도저항무기"
 ARMOR_COMMAND = "/마도저항방어구"
-COMMANDS = {RING_COMMAND, WEAPON_COMMAND, ARMOR_COMMAND}
+COMMANDS = {RING_COMMAND, NECKLACE_COMMAND, WEAPON_COMMAND, ARMOR_COMMAND}
+ARMOR_MATERIALS = {"중갑", "경갑", "천옷"}
 MAX_RESISTANCE = 910
 MANA_STONES = {"탐닉의 마력석", "망집의 마력석", "복종의 마력석"}
 MANA_FALLBACK = 300
@@ -69,6 +71,7 @@ def _load_equipment():
 
 
 EQUIPMENT = _load_equipment()
+NECKLACE_TIERS = EQUIPMENT["목걸이"]["목걸이"]
 
 
 def _market_search_groups():
@@ -215,7 +218,7 @@ def format_recommendation(goal, snapshot, now, equipment_name, tiers):
     age = " · 이전 시세" if now - snapshot.fetched_at >= timedelta(days=1) else ""
     lines.append(f"\n모비라이프 최저가 기준 예상 비용 · {when} KST{age}")
     assumption = "대성공 10%·총 2개 기준"
-    if tiers is TIERS:
+    if tiers is TIERS or tiers is NECKLACE_TIERS:
         assumption += " · 거래 불가 세공 보석 보유 가정"
     lines.append(assumption)
     missing_stones = {name for tier in tiers for name, _ in tier.ingredients
@@ -229,6 +232,9 @@ USAGE = {
     RING_COMMAND: (f"반지 1개  {RING_COMMAND} 550 [목표]\n"
                    f"반지 2개  {RING_COMMAND} 550+420 [목표합]\n"
                    "목표를 비우면 반지 1개는 910, 두 개의 합은 1820입니다."),
+    NECKLACE_COMMAND: (f"사용법  {NECKLACE_COMMAND} 현재마저 [목표]\n"
+                       f"예시  {NECKLACE_COMMAND} 420 550\n"
+                       "기본 목표는 910입니다."),
     WEAPON_COMMAND: (f"사용법  {WEAPON_COMMAND} 직업 현재마저 [목표]\n"
                      f"예시  {WEAPON_COMMAND} 전사 820 1100\n"
                      "무기에 표시된 수치를 입력하세요. 기본 목표는 1820입니다.\n"
@@ -242,6 +248,8 @@ USAGE = {
 def _parse_equipment(command, param):
     if command == RING_COMMAND:
         return "반지", TIERS, parse_goal(param)
+    if command == NECKLACE_COMMAND:
+        return "목걸이", NECKLACE_TIERS, parse_goal(param, allow_pair=False)
     if command == WEAPON_COMMAND:
         job, *values = param.split()
         tiers = EQUIPMENT["무기"].get(job)
@@ -250,7 +258,7 @@ def _parse_equipment(command, param):
         return f"{job} 무기", tiers, parse_goal(" ".join(values), tiers[-1].cap, allow_pair=False)
 
     material, *parts = param.split(maxsplit=2)
-    if material == "무기" or material not in EQUIPMENT:
+    if material not in ARMOR_MATERIALS:
         raise ValueError("방어구 재질을 중갑, 경갑, 천옷 중에서 골라 주세요.")
     if len(parts) != 2 or parts[0] not in EQUIPMENT[material]:
         raise ValueError("방어구 부위를 투구, 상의, 하의, 장갑, 신발 중에서 골라 주세요.")
