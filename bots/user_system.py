@@ -17,6 +17,8 @@ from bots.barter_info import (
     seed_barter_data,
 )
 from bots.rune_sync import handle_rune_sync
+from bots.mado_market import create_mado_market_table, start_mado_market_scheduler
+from bots.mado_resistance import COMMAND as MADO_RING_COMMAND, RING_MARKET_ITEMS, handle_mado_ring_command
 from bots.rune_info import (
     create_rune_tables,
     handle_rune_commands,
@@ -253,6 +255,7 @@ def init_db():
         create_abyss_hole_tables(cur)
         create_barter_tables(cur)
         create_rune_tables(cur)
+        create_mado_market_table(cur)
         seed_barter_data(cur)
         seed_rune_data(cur)
 
@@ -924,6 +927,10 @@ def safe_send_message(bot, room_id, text):
 # 스케줄러 & 복권 추첨
 # ─────────────────────────────
 
+def start_mado_ring_scheduler():
+    start_mado_market_scheduler(RING_MARKET_ITEMS, get_db_conn, DB_LOCK)
+
+
 def start_lotto_scheduler(bot):
     start_deep_hole_tracker(bot, safe_send_message, get_db_conn, DB_LOCK, KST)
     start_abyss_hole_tracker(bot, safe_send_message, get_db_conn, DB_LOCK, KST)
@@ -1109,6 +1116,10 @@ def handle_user_commands(chat: ChatContext):
             return True
 
         if handle_rune_commands(chat, get_db_conn, DB_LOCK):
+            return True
+
+        if cmd == MADO_RING_COMMAND:
+            handle_mado_ring_command(chat, _command_param(chat), get_db_conn, DB_LOCK)
             return True
 
         # ─────────────────────────────
