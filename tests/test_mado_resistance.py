@@ -7,14 +7,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from bots.mado_market import KST, MarketError, create_mado_market_table, fetch_item_price, load_snapshot, refresh_if_due
+from bots.mado_market import KST, MarketError, create_mado_market_table, fetch_search_prices, load_snapshot, refresh_if_due
 from bots.mado_resistance import (
+    ARMOR_COMMAND,
     COST_UNIT,
-    MANA_STONE,
-    RING_MARKET_ITEMS,
+    EQUIPMENT,
+    MARKET_SEARCH_GROUPS,
+    RING_COMMAND,
     TIERS,
+    WEAPON_COMMAND,
     cheapest_options,
-    handle_mado_ring_command,
+    handle_mado_command,
     parse_goal,
     plan_appraisals,
 )
@@ -26,11 +29,19 @@ class RingRouteTests(unittest.TestCase):
         prices = {tier.item: price for tier, price in zip(TIERS, (200, 500, 2700, 4300))}
         options = cheapest_options(prices)
         route = plan_appraisals(goal, options)
-        fixed = plan_appraisals(goal, options, fixed=True)
-
         self.assertEqual([(step.option.tier.name, step.resistance) for step in route], [("혹한", 550), ("서리", 1100)])
         self.assertEqual(sum(step.option.cost for step in route) // COST_UNIT, 4800)
-        self.assertEqual(sum(step.option.cost for step in fixed) // COST_UNIT, 6700)
+
+    def test_all_weapon_jobs_and_armor_slots_have_four_compatible_tiers(self):
+        self.assertEqual(len(EQUIPMENT["무기"]), 21)
+        for category, slots in EQUIPMENT.items():
+            if category != "무기":
+                self.assertEqual(set(slots), {"투구", "상의", "하의", "장갑", "신발"})
+            multiplier = 2 if category == "무기" else 1
+            for variants in slots.values():
+                self.assertEqual([tier.name for tier in variants], [tier.name for tier in TIERS])
+                self.assertEqual([tier.cap for tier in variants], [tier.cap * multiplier for tier in TIERS])
+                self.assertTrue(all(tier.item in MARKET_SEARCH_GROUPS[f"{tier.name}의"] for tier in variants))
 
     def test_has_floor_and_cap_and_never_charges_for_met_goal(self):
         self.assertEqual(TIERS[3].appraise(542), 550)
@@ -43,13 +54,14 @@ class RingRouteTests(unittest.TestCase):
 
     def test_great_success_can_change_purchase_to_craft_and_mana_fallback_is_optional(self):
         tier = TIERS[3]
-        prices = {name: 10 for name, _ in tier.ingredients if name != MANA_STONE}
+        stone = "탐닉의 마력석"
+        prices = {name: 10 for name, _ in tier.ingredients if name != stone}
         prices[tier.item] = 3900
 
         normal = cheapest_options(prices)[-1]
         expected = cheapest_options(prices, expected=True)[-1]
         self.assertEqual((normal.method, expected.method, expected.cost), ("구매", "제작", 39900))
-        prices[MANA_STONE] = 100
+        prices[stone] = 100
         self.assertEqual(cheapest_options(prices)[-1].cost, 2390 * COST_UNIT)
 
 
@@ -76,34 +88,43 @@ class MarketTests(unittest.TestCase):
                 {"name": name, "min_price": 250, "total_count": 10, "is_sold_out": False},
             ]},
         ]
-        self.assertEqual(fetch_item_price("test-key", name), 250)
+        missing = "잔영의 그레이트 소드ZZ"
+        self.assertEqual(fetch_search_prices("test-key", "잔영의", {name, missing}), {name: 250, missing: None})
         self.assertEqual([call.args[-1] for call in request.call_args_list], [0, 2])
 
-    @patch("bots.mado_market.fetch_item_price", return_value=250)
+    @patch("bots.mado_market.fetch_search_prices")
     def test_startup_refreshes_once_and_partial_failure_keeps_complete_snapshot(self, fetch):
         now = datetime(2026, 12, 28, 3, 59, tzinfo=KST)
-        args = ("test-key", RING_MARKET_ITEMS, self.connect, self.lock)
+        args = ("test-key", MARKET_SEARCH_GROUPS, self.connect, self.lock)
+        fetch.side_effect = lambda key, keyword, names: dict.fromkeys(names, 250)
         self.assertTrue(refresh_if_due(*args, now))
         before = load_snapshot(self.connect, self.lock)
-        self.assertEqual(fetch.call_count, len(RING_MARKET_ITEMS))
+        self.assertEqual(fetch.call_count, len(MARKET_SEARCH_GROUPS))
         self.assertFalse(refresh_if_due(*args, now))
 
-        fetch.side_effect = [500, MarketError("일시 장애")]
+        fetch.side_effect = [{TIERS[0].item: 500}, MarketError("일시 장애")]
         with self.assertRaises(MarketError):
             refresh_if_due(*args, now + timedelta(minutes=1))
         self.assertEqual(load_snapshot(self.connect, self.lock), before)
 
-        fetch.side_effect = None
-        fetch.return_value = 500
+        fetch.side_effect = lambda key, keyword, names: dict.fromkeys(names, 500)
         self.assertTrue(refresh_if_due(*args, now + timedelta(minutes=16)))
         self.assertFalse(refresh_if_due(*args, now + timedelta(hours=8)))
         self.assertEqual(set(load_snapshot(self.connect, self.lock).prices.values()), {500})
 
         chat = Mock()
-        handle_mado_ring_command(chat, "542 550", self.connect, self.lock)
-        reply = chat.reply.call_args.args[0]
-        self.assertIn("서리 1회 구매 → 550", reply)
-        self.assertIn("대성공 기대 제작·구매", reply)
+        for command, param, title, route in (
+            (RING_COMMAND, "542 550", "반지", "서리 1회 구매 → 550"),
+            (WEAPON_COMMAND, "전사 1090 1100", "전사 무기", "서리 1회 구매 → 1100"),
+            (ARMOR_COMMAND, "중갑 투구 542 550", "중갑 투구", "서리 1회 구매 → 550"),
+        ):
+            with self.subTest(command=command):
+                handle_mado_command(chat, command, param, self.connect, self.lock)
+                reply = chat.reply.call_args.args[0]
+                self.assertIn(f"{title} 마저", reply)
+                self.assertIn(route, reply)
+                self.assertIn("대성공 기대 제작·구매", reply)
+                self.assertNotIn("고정 순서", reply)
 
 
 if __name__ == "__main__":

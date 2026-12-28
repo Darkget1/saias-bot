@@ -1,16 +1,21 @@
-"""현재 반지 마도 저항으로부터 목표까지 최저 비용 감정 경로를 계산한다."""
+"""현재 마도 저항에서 장비별 목표까지 최저 비용 감정 경로를 계산한다."""
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import groupby
+from pathlib import Path
 
 from bots.mado_market import KST, load_snapshot
 
 
-COMMAND = "/마도저항반지"
+RING_COMMAND = "/마도저항반지"
+WEAPON_COMMAND = "/마도저항무기"
+ARMOR_COMMAND = "/마도저항방어구"
+COMMANDS = {RING_COMMAND, WEAPON_COMMAND, ARMOR_COMMAND}
 MAX_RESISTANCE = 910
-MANA_STONE = "탐닉의 마력석"
+MANA_STONES = {"탐닉의 마력석", "망집의 마력석", "복종의 마력석"}
 MANA_FALLBACK = 300
 # 1/11 데카 단위. 대성공 10%, 총 2개 획득이면 평균 생산량은 1.1개다.
 COST_UNIT = 11
@@ -42,16 +47,49 @@ TIERS = (
         ("허상의 마력석", 8), ("원념의 영혼석", 55), ("야생의 영혼석", 40), ("공명의 영혼석", 60), ("백금강괴", 4),
     )),
     Tier("혹한", 550, 18, 910, "혹한의 티어 가넷 링ZZ", (
-        (MANA_STONE, 8), ("모독의 영혼석", 55), ("야생의 영혼석", 40), ("동토의 영혼석", 60), ("흑철강괴", 4),
+        ("탐닉의 마력석", 8), ("모독의 영혼석", 55), ("야생의 영혼석", 40), ("동토의 영혼석", 60), ("흑철강괴", 4),
     )),
 )
-RING_MARKET_ITEMS = frozenset(tier.item for tier in TIERS) | frozenset(
-    name for tier in TIERS for name, _ in tier.ingredients
-)
+
+
+def _load_equipment():
+    recipes_path = Path(__file__).with_name("mado_equipment_recipes.json")
+    recipes = json.loads(recipes_path.read_text(encoding="utf-8"))
+    equipment = {}
+    for category, slots in recipes.items():
+        multiplier = 2 if category == "무기" else 1
+        equipment[category] = {}
+        for slot, variants in slots.items():
+            equipment[category][slot] = tuple(
+                Tier(rule.name, rule.first * multiplier, rule.increment * multiplier, rule.cap * multiplier,
+                     variants[rule.name]["item"], tuple(variants[rule.name]["ingredients"].items()))
+                for rule in TIERS
+            )
+    return equipment
+
+
+EQUIPMENT = _load_equipment()
+
+
+def _market_search_groups():
+    groups = {f"{tier.name}의": {tier.item} for tier in TIERS}
+    materials = {name for tier in TIERS for name, _ in tier.ingredients}
+    for slots in EQUIPMENT.values():
+        for tiers in slots.values():
+            for tier in tiers:
+                groups[f"{tier.name}의"].add(tier.item)
+                materials.update(name for name, _ in tier.ingredients)
+    for name in sorted(materials):
+        keyword = next((term for term in ("영혼석", "마력석", "괴", "목재", "가죽", "옷감", "실크") if term in name), name)
+        groups.setdefault(keyword, set()).add(name)
+    return groups
+
+
+MARKET_SEARCH_GROUPS = _market_search_groups()
 
 
 @dataclass(frozen=True)
-class RingGoal:
+class AppraisalGoal:
     first: int
     second: int | None
     target: int
@@ -74,26 +112,29 @@ class Appraisal:
     resistance: int
 
 
-def parse_goal(param):
+def parse_goal(param, max_per_slot=MAX_RESISTANCE, allow_pair=True):
     match = re.fullmatch(r"([0-9]{1,4})(?:\s*\+\s*([0-9]{1,4}))?(?:\s+([0-9]{1,4}))?", param.strip())
     if not match:
         raise ValueError("현재 마저와 목표를 정수로 입력해 주세요.")
     first, second, target = (int(value) if value is not None else None for value in match.groups())
-    maximum = MAX_RESISTANCE if second is None else 2 * MAX_RESISTANCE
+    if not allow_pair and second is not None:
+        raise ValueError("선택한 부위의 현재 마저를 하나만 입력해 주세요.")
+    maximum = max_per_slot if second is None else 2 * max_per_slot
     if target is None:
         target = maximum
-    if first > MAX_RESISTANCE or (second is not None and second > MAX_RESISTANCE) or target > maximum:
-        raise ValueError(f"현재 마저는 반지당 0~{MAX_RESISTANCE}, 목표는 0~{maximum}으로 입력해 주세요.")
-    return RingGoal(first, second, target)
+    if first > max_per_slot or (second is not None and second > max_per_slot) or target > maximum:
+        raise ValueError(f"현재 마저는 장비당 0~{max_per_slot}, 목표는 0~{maximum}으로 입력해 주세요.")
+    return AppraisalGoal(first, second, target)
 
 
-def cheapest_options(prices, expected=False):
+def cheapest_options(prices, expected=False, tiers=TIERS):
     materials = prices.copy()
-    if materials.get(MANA_STONE) is None:
-        materials[MANA_STONE] = MANA_FALLBACK
+    for stone in MANA_STONES:
+        if materials.get(stone) is None:
+            materials[stone] = MANA_FALLBACK
     craft_unit = EXPECTED_CRAFT_UNIT if expected else COST_UNIT
     options = []
-    for tier in TIERS:
+    for tier in tiers:
         quotes = [(materials.get(name), count) for name, count in tier.ingredients]
         craft = None
         if all(price is not None for price, _ in quotes):
@@ -106,49 +147,38 @@ def cheapest_options(prices, expected=False):
     return options
 
 
-def plan_appraisals(goal, options, fixed=False):
-    """최저가 또는 각 장비군 상한까지 진행하는 고정 경로를 구한다."""
+def plan_appraisals(goal, options):
+    """목표까지 가장 적은 데카가 드는 감정 경로를 구한다."""
     dual = goal.second is not None
     high, low = sorted((goal.first, goal.second or 0), reverse=True)
     if goal.total >= goal.target:
         return []
 
-    if not fixed:
-        # 두 반지에서 최고치가 오르면 이전 최고치가 두 번째가 된다.
-        # 낮은 반지만 오르는 감정은 그 한 번으로 목표에 닿을 때만 필요하다.
-        cheapest = [None] * (MAX_RESISTANCE + 1)
-        remaining = [None] * (MAX_RESISTANCE + 1)
-        for current in range(MAX_RESISTANCE, high - 1, -1):
-            for option in options:
-                raised = option.tier.appraise(current)
-                score = current + raised if dual else raised
-                if score >= goal.target:
-                    cost = option.cost
-                elif raised > current and remaining[raised] is not None:
-                    cost = option.cost + remaining[raised]
-                else:
-                    continue
-                if remaining[current] is None or cost < remaining[current]:
-                    remaining[current] = cost
-                    cheapest[current] = option
+    # 두 반지에서 최고치가 오르면 이전 최고치가 두 번째가 된다.
+    # 낮은 반지만 오르는 감정은 그 한 번으로 목표에 닿을 때만 필요하다.
+    maximum = max(high, max((option.tier.cap for option in options), default=0))
+    cheapest = [None] * (maximum + 1)
+    remaining = [None] * (maximum + 1)
+    for current in range(maximum, high - 1, -1):
+        for option in options:
+            raised = option.tier.appraise(current)
+            score = current + raised if dual else raised
+            if score >= goal.target:
+                cost = option.cost
+            elif raised > current and remaining[raised] is not None:
+                cost = option.cost + remaining[raised]
+            else:
+                continue
+            if remaining[current] is None or cost < remaining[current]:
+                remaining[current] = cost
+                cheapest[current] = option
 
     steps = []
-    fixed_index = 0
     while high + low < goal.target:
-        if fixed:
-            while fixed_index < len(options):
-                option = options[fixed_index]
-                raised = option.tier.appraise(high)
-                if raised > high or (dual and high + raised >= goal.target):
-                    break
-                fixed_index += 1
-            else:
-                return None
-        else:
-            option = cheapest[high]
-            if option is None:
-                return None
-            raised = option.tier.appraise(high)
+        option = cheapest[high]
+        if option is None:
+            return None
+        raised = option.tier.appraise(high)
         if dual:
             high, low = max(high, raised), max(low, min(high, raised))
         else:
@@ -173,46 +203,76 @@ def _route_text(steps):
     return f"{_deca(total)}데카\n" + " · ".join(segments)
 
 
-def format_recommendation(goal, snapshot, now):
+def format_recommendation(goal, snapshot, now, equipment_name, tiers):
     current = str(goal.first) if goal.second is None else f"{goal.first}+{goal.second}"
-    lines = [f"반지 마저 {current} → 목표 {goal.target}"]
+    lines = [f"{equipment_name} 마저 {current} → 목표 {goal.target}", "최저 비용 감정 순서"]
     for expected, label in ((False, "일반 제작·구매"), (True, "대성공 기대 제작·구매")):
-        options = cheapest_options(snapshot.prices, expected)
+        options = cheapest_options(snapshot.prices, expected, tiers)
         optimal = plan_appraisals(goal, options)
-        fixed = plan_appraisals(goal, options, fixed=True)
         lines.append(f"\n[{label}] {_route_text(optimal)}")
-        if fixed is not None and optimal is not None:
-            fixed_cost = sum(step.option.cost for step in fixed)
-            savings = fixed_cost - sum(step.option.cost for step in optimal)
-            lines.append(f"고정 순서 {_deca(fixed_cost)}데카 · {_deca(savings)}데카 절약")
-        else:
-            lines.append("고정 순서는 확인된 시세로 도달 불가")
     when = snapshot.fetched_at.astimezone(KST).strftime("%m-%d %H:%M")
     age = " · 이전 시세" if now - snapshot.fetched_at >= timedelta(days=1) else ""
-    lines += [f"\n모비라이프 최저가 기준 예상 비용 · {when} KST{age}",
-              "대성공 10%·총 2개, 거래 불가 세공 보석 보유 기준"]
-    if snapshot.prices.get(MANA_STONE) is None:
-        lines.append("탐닉의 마력석 미조회 · 300데카 가정")
+    lines.append(f"\n모비라이프 최저가 기준 예상 비용 · {when} KST{age}")
+    assumption = "대성공 10%·총 2개 기준"
+    if tiers is TIERS:
+        assumption += " · 거래 불가 세공 보석 보유 가정"
+    lines.append(assumption)
+    missing_stones = {name for tier in tiers for name, _ in tier.ingredients
+                      if name in MANA_STONES and snapshot.prices.get(name) is None}
+    if missing_stones:
+        lines.append(f"미조회 {', '.join(sorted(missing_stones))} · 개당 {MANA_FALLBACK}데카 가정")
     return "\n".join(lines)
 
 
-def handle_mado_ring_command(chat, param, get_db_conn, db_lock):
-    usage = (f"반지 1개  {COMMAND} 550 [목표]\n"
-             f"반지 2개  {COMMAND} 550+420 [목표합]\n"
-             "목표를 비우면 반지 1개는 910, 두 개의 합은 1820입니다.")
+USAGE = {
+    RING_COMMAND: (f"반지 1개  {RING_COMMAND} 550 [목표]\n"
+                   f"반지 2개  {RING_COMMAND} 550+420 [목표합]\n"
+                   "목표를 비우면 반지 1개는 910, 두 개의 합은 1820입니다."),
+    WEAPON_COMMAND: (f"사용법  {WEAPON_COMMAND} 직업 현재마저 [목표]\n"
+                     f"예시  {WEAPON_COMMAND} 전사 820 1100\n"
+                     "무기에 표시된 수치를 입력하세요. 기본 목표는 1820입니다.\n"
+                     f"직업  {', '.join(EQUIPMENT['무기'])}"),
+    ARMOR_COMMAND: (f"사용법  {ARMOR_COMMAND} 재질 부위 현재마저 [목표]\n"
+                    f"예시  {ARMOR_COMMAND} 중갑 투구 420 550\n"
+                    "재질  중갑 · 경갑 · 천옷\n부위  투구 · 상의 · 하의 · 장갑 · 신발\n기본 목표는 910입니다."),
+}
+
+
+def _parse_equipment(command, param):
+    if command == RING_COMMAND:
+        return "반지", TIERS, parse_goal(param)
+    if command == WEAPON_COMMAND:
+        job, *values = param.split()
+        tiers = EQUIPMENT["무기"].get(job)
+        if tiers is None:
+            raise ValueError("목록에 있는 무기 직업을 입력해 주세요.")
+        return f"{job} 무기", tiers, parse_goal(" ".join(values), tiers[-1].cap, allow_pair=False)
+
+    material, *parts = param.split(maxsplit=2)
+    if material == "무기" or material not in EQUIPMENT:
+        raise ValueError("방어구 재질을 중갑, 경갑, 천옷 중에서 골라 주세요.")
+    if len(parts) != 2 or parts[0] not in EQUIPMENT[material]:
+        raise ValueError("방어구 부위를 투구, 상의, 하의, 장갑, 신발 중에서 골라 주세요.")
+    slot, values = parts
+    tiers = EQUIPMENT[material][slot]
+    return f"{material} {slot}", tiers, parse_goal(values, tiers[-1].cap, allow_pair=False)
+
+
+def handle_mado_command(chat, command, param, get_db_conn, db_lock):
+    usage = USAGE[command]
     if not param:
         chat.reply(usage)
         return
     try:
-        goal = parse_goal(param)
+        label, tiers, goal = _parse_equipment(command, param)
     except ValueError as exc:
         chat.reply(f"{exc}\n\n{usage}")
         return
     if goal.total >= goal.target:
-        chat.reply(f"현재 반지 마저 {goal.total}로 목표 {goal.target}에 도달했습니다. 추가 비용은 0데카입니다.")
+        chat.reply(f"현재 {label} 마저 {goal.total}로 목표 {goal.target}에 도달했습니다. 추가 비용은 0데카입니다.")
         return
     snapshot = load_snapshot(get_db_conn, db_lock)
-    if snapshot is None:
-        chat.reply("아직 반지 거래소 시세가 수집되지 않았습니다. 첫 시세 갱신 후 다시 조회해 주세요.")
+    if snapshot is None or all(tier.item not in snapshot.prices for tier in tiers):
+        chat.reply(f"아직 {label} 거래소 시세가 수집되지 않았습니다. 첫 시세 갱신 후 다시 조회해 주세요.")
         return
-    chat.reply(format_recommendation(goal, snapshot, datetime.now(KST)))
+    chat.reply(format_recommendation(goal, snapshot, datetime.now(KST), label, tiers))

@@ -18,7 +18,7 @@ from bots.detect_nickname_change import detect_nickname_change
 import sys, threading, random
 from bots.party import handle_party_command
 from bots.event import handle_event_command
-from bots.user_system import handle_user_commands, start_lotto_scheduler, start_mado_ring_scheduler
+from bots.user_system import handle_user_commands, start_lotto_scheduler, start_mado_equipment_scheduler
 from bots.game import handle_game_input,handle_369_command,handle_reaction_command,handle_game_cancel,handle_chosung_command
 iris_url = sys.argv[1]
 bot = Bot(iris_url)
@@ -277,7 +277,7 @@ if __name__ == "__main__":
     )
     nickname_detect_thread.start()
     start_lotto_scheduler(bot)
-    start_mado_ring_scheduler()
+    start_mado_equipment_scheduler()
 
     # 카카오링크를 사용하지 않는 경우 주석처리
     kl = IrisLink(bot.iris_url)
