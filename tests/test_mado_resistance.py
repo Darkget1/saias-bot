@@ -7,7 +7,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from bots.mado_market import KST, MarketError, create_mado_market_table, fetch_search_prices, load_snapshot, refresh_if_due
+from bots.mado_market import (
+    KST, MarketError, MarketSnapshot, create_mado_market_table, fetch_search_prices, load_snapshot, refresh_if_due,
+)
 from bots.mado_resistance import (
     ARMOR_COMMAND,
     ARMOR_MATERIALS,
@@ -20,6 +22,7 @@ from bots.mado_resistance import (
     TIERS,
     WEAPON_COMMAND,
     cheapest_options,
+    format_recommendation,
     handle_mado_command,
     parse_goal,
     plan_appraisals,
@@ -74,6 +77,24 @@ class RingRouteTests(unittest.TestCase):
         self.assertEqual((normal.method, expected.method, expected.cost), ("구매", "제작", 39900))
         prices[stone] = 100
         self.assertEqual(cheapest_options(prices)[-1].cost, 2390 * COST_UNIT)
+
+    def test_reply_shows_unit_costs_and_explains_missing_ingredient_for_used_tiers(self):
+        hae, hok = NECKLACE_TIERS[-2:]
+        prices = {name: 10 for tier in (hae, hok) for name, _ in tier.ingredients}
+        prices.pop("한파의 영혼석")
+        prices.pop("망집의 마력석")
+        prices.update({hae.item: 1900, hok.item: 4000})
+        now = datetime(2026, 12, 30, 4, tzinfo=KST)
+        reply = format_recommendation(parse_goal("634 750"), MarketSnapshot(now, prices), now,
+                                      "목걸이", NECKLACE_TIERS)
+
+        self.assertIn("해연 5회 구매 → 700", reply)
+        self.assertIn("해연 5회 제작 → 700", reply)
+        self.assertIn("거래소 1,900 · 일반 제작 1,990 · 대성공 기대 1,809.09", reply)
+        self.assertIn("거래소 4,000 · 일반 제작 미산출 · 대성공 기대 미산출", reply)
+        self.assertIn("재료 시세 미조회 한파의 영혼석", reply)
+        self.assertIn("망집의 마력석 · 개당 300데카 가정", reply)
+        self.assertNotIn(NECKLACE_TIERS[0].item, reply)
 
 
 class MarketTests(unittest.TestCase):
@@ -136,6 +157,7 @@ class MarketTests(unittest.TestCase):
                 self.assertIn(f"{title} 마저", reply)
                 self.assertIn(route, reply)
                 self.assertIn("대성공 기대 제작·구매", reply)
+                self.assertIn("[개당 비용 근거 · 데카]", reply)
                 self.assertNotIn("고정 순서", reply)
 
 

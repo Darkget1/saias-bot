@@ -116,6 +116,13 @@ class Appraisal:
     resistance: int
 
 
+@dataclass(frozen=True)
+class TierPrices:
+    purchase: int | None
+    craft: int | None
+    missing_materials: tuple[str, ...]
+
+
 def parse_goal(param, max_per_slot=MAX_RESISTANCE, allow_pair=True):
     match = re.fullmatch(r"([0-9]{1,4})(?:\s*\+\s*([0-9]{1,4}))?(?:\s+([0-9]{1,4}))?", param.strip())
     if not match:
@@ -131,19 +138,27 @@ def parse_goal(param, max_per_slot=MAX_RESISTANCE, allow_pair=True):
     return AppraisalGoal(first, second, target)
 
 
+def _tier_prices(prices, tier):
+    craft = 0
+    missing_materials = []
+    for name, count in tier.ingredients:
+        price = prices.get(name)
+        if price is None and name in MANA_STONES:
+            price = MANA_FALLBACK
+        if price is None:
+            missing_materials.append(name)
+        else:
+            craft += price * count
+    return TierPrices(prices.get(tier.item), None if missing_materials else craft, tuple(missing_materials))
+
+
 def cheapest_options(prices, expected=False, tiers=TIERS):
-    materials = prices.copy()
-    for stone in MANA_STONES:
-        if materials.get(stone) is None:
-            materials[stone] = MANA_FALLBACK
     craft_unit = EXPECTED_CRAFT_UNIT if expected else COST_UNIT
     options = []
     for tier in tiers:
-        quotes = [(materials.get(name), count) for name, count in tier.ingredients]
-        craft = None
-        if all(price is not None for price, _ in quotes):
-            craft = sum(price * count for price, count in quotes) * craft_unit
-        buy = prices.get(tier.item)
+        quote = _tier_prices(prices, tier)
+        buy = quote.purchase
+        craft = quote.craft * craft_unit if quote.craft is not None else None
         if buy is not None and (craft is None or buy * COST_UNIT <= craft):
             options.append(Option(tier, "구매", buy * COST_UNIT))
         elif craft is not None:
@@ -207,13 +222,31 @@ def _route_text(steps):
     return f"{_deca(total)}데카\n" + " · ".join(segments)
 
 
+def _price_lines(prices, tiers):
+    lines = ["\n[개당 비용 근거 · 데카]"]
+    for tier in tiers:
+        quote = _tier_prices(prices, tier)
+        buy = f"{quote.purchase:,}" if quote.purchase is not None else "미조회"
+        craft = f"{quote.craft:,}" if quote.craft is not None else "미산출"
+        expected = _deca(quote.craft * EXPECTED_CRAFT_UNIT) if quote.craft is not None else "미산출"
+        lines.append(tier.item)
+        lines.append(f"거래소 {buy} · 일반 제작 {craft} · 대성공 기대 {expected}")
+        if quote.missing_materials:
+            lines.append(f"재료 시세 미조회 {'·'.join(quote.missing_materials)}")
+    return lines
+
+
 def format_recommendation(goal, snapshot, now, equipment_name, tiers):
     current = str(goal.first) if goal.second is None else f"{goal.first}+{goal.second}"
     lines = [f"{equipment_name} 마저 {current} → 목표 {goal.target}", "최저 비용 감정 순서"]
+    used_tiers = set()
     for expected, label in ((False, "일반 제작·구매"), (True, "대성공 기대 제작·구매")):
         options = cheapest_options(snapshot.prices, expected, tiers)
         optimal = plan_appraisals(goal, options)
         lines.append(f"\n[{label}] {_route_text(optimal)}")
+        used_tiers.update(step.option.tier for step in optimal or ())
+    displayed_tiers = [tier for tier in tiers if not used_tiers or tier in used_tiers]
+    lines.extend(_price_lines(snapshot.prices, displayed_tiers))
     when = snapshot.fetched_at.astimezone(KST).strftime("%m-%d %H:%M")
     age = " · 이전 시세" if now - snapshot.fetched_at >= timedelta(days=1) else ""
     lines.append(f"\n모비라이프 최저가 기준 예상 비용 · {when} KST{age}")
@@ -221,7 +254,7 @@ def format_recommendation(goal, snapshot, now, equipment_name, tiers):
     if tiers is TIERS or tiers is NECKLACE_TIERS:
         assumption += " · 거래 불가 세공 보석 보유 가정"
     lines.append(assumption)
-    missing_stones = {name for tier in tiers for name, _ in tier.ingredients
+    missing_stones = {name for tier in displayed_tiers for name, _ in tier.ingredients
                       if name in MANA_STONES and snapshot.prices.get(name) is None}
     if missing_stones:
         lines.append(f"미조회 {', '.join(sorted(missing_stones))} · 개당 {MANA_FALLBACK}데카 가정")
